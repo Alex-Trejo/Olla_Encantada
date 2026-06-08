@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>La Olla Encantada — Tradición Ecuatoriana</title>
+  <meta name="description" content="Mini-juego interactivo 3D de la tradición ecuatoriana La Olla Encantada. ¡Haz clic para romper la olla y descubrir los dulces!">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka+One&family=Quicksand:wght@400;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+    body { overflow: hidden; background: #1a1a2e; font-family: 'Quicksand', sans-serif; }
+    canvas { display: block; cursor: grab; }
+    canvas:active { cursor: grabbing; }
+
+    #ui-overlay {
+      position: absolute; top: 0; left: 0; right: 0;
+      text-align: center; padding: 24px 16px;
+      pointer-events: none; z-index: 10;
+    }
+    #ui-overlay h1 {
+      font-family: 'Fredoka One', cursive;
+      font-size: clamp(1.6rem, 5vw, 3rem);
+      background: linear-gradient(135deg, #ff6b35, #f7c948, #ff6b35);
+      background-size: 200% 200%;
+      animation: gradientShift 3s ease infinite;
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+      filter: drop-shadow(0 3px 6px rgba(0,0,0,0.5));
+    }
+    @keyframes gradientShift {
+      0%,100% { background-position: 0% 50%; }
+      50% { background-position: 100% 50%; }
+    }
+    #subtitle {
+      color: rgba(255,255,255,0.75); font-size: clamp(0.85rem,2.5vw,1.15rem);
+      margin-top: 8px; font-weight: 600;
+      text-shadow: 0 1px 4px rgba(0,0,0,0.5);
+      transition: opacity 0.5s;
+    }
+
+    #celebration {
+      position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%) scale(0);
+      font-family: 'Fredoka One', cursive; font-size: clamp(2rem,8vw,4.5rem);
+      color: #fff; text-shadow: 0 0 20px #f7c948, 0 0 40px #ff6b35;
+      pointer-events: none; z-index: 20; opacity: 0;
+      transition: transform 0.6s cubic-bezier(.17,.67,.29,1.3), opacity 0.6s;
+    }
+    #celebration.show { transform: translate(-50%,-50%) scale(1); opacity: 1; }
+
+    #reset-btn {
+      position: absolute; bottom: 28px; left: 50%; transform: translateX(-50%) scale(0);
+      padding: 14px 36px; border: none; border-radius: 50px;
+      background: linear-gradient(135deg, #ff6b35, #e84545);
+      color: #fff; font-family: 'Fredoka One', cursive; font-size: 1.1rem;
+      cursor: pointer; z-index: 20; opacity: 0;
+      box-shadow: 0 4px 20px rgba(255,107,53,0.4);
+      transition: transform 0.5s cubic-bezier(.17,.67,.29,1.3), opacity 0.4s, box-shadow 0.3s;
+    }
+    #reset-btn.show { transform: translateX(-50%) scale(1); opacity: 1; }
+    #reset-btn:hover { box-shadow: 0 6px 30px rgba(255,107,53,0.7); }
+
+    #hit-counter {
+      position: absolute; top: 90px; left: 50%; transform: translateX(-50%);
+      color: rgba(255,255,255,0.8); font-size: 1rem; font-weight: 600;
+      pointer-events: none; z-index: 10;
+      text-shadow: 0 1px 4px rgba(0,0,0,0.5);
+    }
+  </style>
+</head>
+<body>
+  <div id="ui-overlay">
+    <h1>🏺 Rompe la Olla Encantada 🏺</h1>
+    <p id="subtitle">¡Haz clic sobre la olla para romperla!</p>
+  </div>
+  <div id="celebration">🎉 ¡Felicidades! 🎉</div>
+  <button id="reset-btn">🔄 Jugar de Nuevo</button>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    /* ── state ── */
+    let isBroken = false;
+    const fragments = [];
+    const candies = [];
+    const confettiList = [];
+    const clock = new THREE.Clock();
+    const raycaster = new THREE.Raycaster();
+    const mouse = new THREE.Vector2();
+    let potGroup, rope, beam;
+
+    /* ── scene ── */
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x7ec8e3);
+    scene.fog = new THREE.FogExp2(0x7ec8e3, 0.015);
+
+    /* ── camera ── */
+    const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 100);
+    camera.position.set(0, 3.5, 8);
+
+    /* ── renderer ── */
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
+    document.body.appendChild(renderer.domElement);
+
+    /* ── controls ── */
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.target.set(0, 2.5, 0);
+    controls.maxPolarAngle = Math.PI * 0.8;
+    controls.minDistance = 4;
+    controls.maxDistance = 14;
+
+    /* ── lights ── */
+    scene.add(new THREE.AmbientLight(0xfff5e6, 0.55));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.3);
+    sun.position.set(5, 12, 6);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.near = 0.5; sun.shadow.camera.far = 30;
+    sun.shadow.camera.left = -8; sun.shadow.camera.right = 8;
+    sun.shadow.camera.top = 8; sun.shadow.camera.bottom = -8;
+    scene.add(sun);
+    scene.add(new THREE.DirectionalLight(0xffeedd, 0.3).translateX(-5).translateY(4));
+
+    /* ── ground ── */
+    const groundMat = new THREE.MeshStandardMaterial({ color: 0x5a8f4a, roughness: 0.85 });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(50, 50), groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -1.5;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    /* ── support beam ── */
+    const beamMat = new THREE.MeshStandardMaterial({ color: 0x5c3a1e, roughness: 0.8 });
+    beam = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 6, 8), beamMat);
+    beam.rotation.z = Math.PI / 2;
+    beam.position.y = 7;
+    scene.add(beam);
+
+    // Vertical posts
+    const postGeo = new THREE.CylinderGeometry(0.07, 0.09, 8.5, 8);
+    [-3, 3].forEach(x => {
+      const post = new THREE.Mesh(postGeo, beamMat);
+      post.position.set(x, 2.75, 0);
+      post.castShadow = true;
+      scene.add(post);
+    });
+
+    /* ── rope ── */
+    const ropeMat = new THREE.MeshStandardMaterial({ color: 0xa08060, roughness: 0.9 });
+    rope = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 3.2, 6), ropeMat);
+    rope.position.set(0, 5.6, 0);
+    scene.add(rope);
+
+    /* ── papel picado (festive banners) ── */
+    const bannerColors = [0xff3366, 0x33ccff, 0xffcc00, 0x66ff66, 0xff66cc, 0xff9933];
+    for (let i = 0; i < 14; i++) {
+      const flag = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.45, 0.55),
+        new THREE.MeshStandardMaterial({
+          color: bannerColors[i % bannerColors.length],
+          side: THREE.DoubleSide, roughness: 0.6
+        })
+      );
+      const t = (i / 13) * 5 - 2.5;
+      const sag = Math.abs(t) * 0.12;
+      flag.position.set(t, 6.75 - sag, 0.05);
+      flag.rotation.set(0.1, Math.random() * 0.3 - 0.15, 0);
+      scene.add(flag);
+    }
+
+    /* ── pot ── */
+    function createPot() {
+      potGroup = new THREE.Group();
+
+      // Lathe profile for a traditional closed olla
+      const pts = [];
+      const N = 40;
+      for (let i = 0; i <= N; i++) {
+        const t = i / N;
+        let r;
+        if (t < 0.03) r = t / 0.03 * 0.15;
+        else if (t < 0.12) r = 0.15 + ((t - 0.03) / 0.09) * 0.55;
+        else if (t < 0.55) r = 0.7 + Math.sin(((t - 0.12) / 0.43) * Math.PI) * 0.38;
+        else if (t < 0.78) r = 1.08 - ((t - 0.55) / 0.23) * 0.55;
+        else if (t < 0.92) r = 0.53 - ((t - 0.78) / 0.14) * 0.2;
+        else r = 0.33 * (1 - ((t - 0.92) / 0.08));
+        const y = t * 2.6 - 1.3;
+        pts.push(new THREE.Vector2(Math.max(r, 0), y));
+      }
+
+      const potGeo = new THREE.LatheGeometry(pts, 36);
+      const potMat = new THREE.MeshStandardMaterial({
+        color: 0xc45a28, roughness: 0.6, metalness: 0.05
+      });
+      const pot = new THREE.Mesh(potGeo, potMat);
+      pot.castShadow = true;
+      pot.name = 'pot';
+      potGroup.add(pot);
+
+      // Decorative bands
+      const bandMat = new THREE.MeshStandardMaterial({ color: 0x7a3210, roughness: 0.5 });
+      [0.0, 0.35, -0.4].forEach(y => {
+        const radius = 0.85 + (y < 0 ? -0.1 : y > 0.2 ? -0.05 : 0.12);
+        const band = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.025, 8, 36), bandMat);
+        band.position.y = y;
+        band.rotation.x = Math.PI / 2;
+        potGroup.add(band);
+      });
+
+      // Tissue paper strips hanging from pot (traditional decoration)
+      const stripColors = [0xff4488, 0x44bbff, 0xffdd22, 0x44ff88, 0xff8844, 0xcc44ff];
+      for (let i = 0; i < 12; i++) {
+        const angle = (i / 12) * Math.PI * 2;
+        const strip = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.18, 0.6 + Math.random() * 0.3),
+          new THREE.MeshStandardMaterial({
+            color: stripColors[i % stripColors.length],
+            side: THREE.DoubleSide, roughness: 0.5, transparent: true, opacity: 0.85
+          })
+        );
+        strip.position.set(Math.cos(angle) * 0.85, -0.9, Math.sin(angle) * 0.85);
+        strip.rotation.y = -angle;
+        strip.rotation.x = 0.15;
+        potGroup.add(strip);
+      }
+
+      potGroup.position.set(0, 3, 0);
+      scene.add(potGroup);
+    }
+    createPot();
+
+    /* ── audio helper ── */
+    function playBreakSound() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const dur = 0.35;
+        const buf = ctx.createBuffer(1, ctx.sampleRate * dur, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < data.length; i++) {
+          const t = i / ctx.sampleRate;
+          data[i] = (Math.random() * 2 - 1) * Math.exp(-t * 12) * 0.7;
+        }
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        const filt = ctx.createBiquadFilter();
+        filt.type = 'lowpass'; filt.frequency.value = 800;
+        src.connect(filt).connect(ctx.destination);
+        src.start();
+      } catch (e) { /* silent fallback */ }
+    }
+
+    /* ── break the pot ── */
+    function breakPot() {
+      if (isBroken) return;
+      isBroken = true;
+      playBreakSound();
+
+      const potPos = potGroup.position.clone();
+      scene.remove(potGroup);
+      rope.visible = false;
+
+      // Fragments (40 tetrahedrons)
+      for (let i = 0; i < 42; i++) {
+        const size = 0.12 + Math.random() * 0.22;
+        const geo = new THREE.TetrahedronGeometry(size, 0);
+        const shade = 0.65 + Math.random() * 0.35;
+        const mat = new THREE.MeshStandardMaterial({
+          color: new THREE.Color().setHSL(0.06, 0.6 * shade, 0.35 * shade + 0.15),
+          roughness: 0.7
+        });
+        const frag = new THREE.Mesh(geo, mat);
+        frag.position.copy(potPos).add(
+          new THREE.Vector3((Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.6)
+        );
+        frag.castShadow = true;
+        const speed = 3 + Math.random() * 5;
+        frag.userData.vel = new THREE.Vector3(
+          (Math.random() - 0.5) * speed,
+          Math.random() * speed * 0.8 + 1,
+          (Math.random() - 0.5) * speed
+        );
+        frag.userData.rotVel = new THREE.Vector3(
+          (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 8
+        );
+        scene.add(frag);
+        fragments.push(frag);
+      }
+
+      // Candies (22 colorful shapes)
+      const candyColors = [0xff2255, 0x22ccff, 0xffcc00, 0x22ff88, 0xff6600, 0xcc44ff, 0xff88aa, 0x00ffcc];
+      for (let i = 0; i < 22; i++) {
+        const isRound = Math.random() > 0.4;
+        const geo = isRound
+          ? new THREE.SphereGeometry(0.1 + Math.random() * 0.08, 12, 12)
+          : new THREE.BoxGeometry(0.15, 0.15, 0.15);
+        const mat = new THREE.MeshStandardMaterial({
+          color: candyColors[i % candyColors.length],
+          roughness: 0.25, metalness: 0.3,
+          emissive: candyColors[i % candyColors.length], emissiveIntensity: 0.15
+        });
+        const candy = new THREE.Mesh(geo, mat);
+        candy.position.copy(potPos).add(
+          new THREE.Vector3((Math.random() - 0.5) * 0.4, (Math.random() - 0.5) * 0.4, (Math.random() - 0.5) * 0.4)
+        );
+        candy.castShadow = true;
+        const sp = 2 + Math.random() * 3;
+        candy.userData.vel = new THREE.Vector3(
+          (Math.random() - 0.5) * sp, Math.random() * sp * 0.5 + 2, (Math.random() - 0.5) * sp
+        );
+        candy.userData.rotVel = new THREE.Vector3(
+          (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6
+        );
+        candy.userData.bounce = 0.45 + Math.random() * 0.2;
+        scene.add(candy);
+        candies.push(candy);
+      }
+
+      // Confetti
+      for (let i = 0; i < 80; i++) {
+        const geo = new THREE.PlaneGeometry(0.08 + Math.random() * 0.1, 0.12 + Math.random() * 0.1);
+        const mat = new THREE.MeshStandardMaterial({
+          color: new THREE.Color().setHSL(Math.random(), 0.9, 0.6),
+          side: THREE.DoubleSide, roughness: 0.4
+        });
+        const c = new THREE.Mesh(geo, mat);
+        c.position.copy(potPos).add(
+          new THREE.Vector3((Math.random() - 0.5) * 0.5, Math.random() * 0.5, (Math.random() - 0.5) * 0.5)
+        );
+        const s = 1.5 + Math.random() * 4;
+        c.userData.vel = new THREE.Vector3(
+          (Math.random() - 0.5) * s, Math.random() * s + 1, (Math.random() - 0.5) * s
+        );
+        c.userData.rotVel = new THREE.Vector3(
+          (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 10
+        );
+        scene.add(c);
+        confettiList.push(c);
+      }
+
+      // UI
+      document.getElementById('subtitle').style.opacity = '0';
+      setTimeout(() => {
+        document.getElementById('celebration').classList.add('show');
+      }, 300);
+      setTimeout(() => {
+        document.getElementById('reset-btn').classList.add('show');
+      }, 1200);
+    }
+
+    /* ── reset ── */
+    function resetGame() {
+      isBroken = false;
+      [...fragments, ...candies, ...confettiList].forEach(o => {
+        scene.remove(o);
+        o.geometry.dispose();
+        o.material.dispose();
+      });
+      fragments.length = 0;
+      candies.length = 0;
+      confettiList.length = 0;
+
+      scene.remove(potGroup);
+      createPot();
+      rope.visible = true;
+
+      document.getElementById('celebration').classList.remove('show');
+      document.getElementById('reset-btn').classList.remove('show');
+      document.getElementById('subtitle').style.opacity = '1';
+    }
+
+    /* ── events ── */
+    renderer.domElement.addEventListener('click', e => {
+      mouse.x = (e.clientX / innerWidth) * 2 - 1;
+      mouse.y = -(e.clientY / innerHeight) * 2 + 1;
+      raycaster.setFromCamera(mouse, camera);
+      if (!isBroken && potGroup) {
+        const hits = raycaster.intersectObjects(potGroup.children, true);
+        if (hits.length > 0) breakPot();
+      }
+    });
+
+    renderer.domElement.addEventListener('mousemove', e => {
+      if (isBroken) { renderer.domElement.style.cursor = 'grab'; return; }
+      mouse.x = (e.clientX / innerWidth) * 2 - 1;
+      mouse.y = -(e.clientY / innerHeight) * 2 + 1;
+      raycaster.setFromCamera(mouse, camera);
+      if (potGroup) {
+        const hits = raycaster.intersectObjects(potGroup.children, true);
+        renderer.domElement.style.cursor = hits.length > 0 ? 'pointer' : 'grab';
+      }
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    document.getElementById('reset-btn').addEventListener('click', resetGame);
+
+    /* ── animation loop ── */
+    const GRAVITY = -9.8;
+    const GROUND_Y = -1.5;
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.getElapsedTime();
+
+      controls.update();
+
+      // Swing the pot
+      if (!isBroken && potGroup) {
+        potGroup.rotation.z = Math.sin(elapsed * 1.2) * 0.06;
+        potGroup.position.x = Math.sin(elapsed * 1.2) * 0.15;
+        // Keep rope aligned
+        rope.position.x = potGroup.position.x * 0.5;
+        rope.rotation.z = potGroup.rotation.z * 0.5;
+      }
+
+      // Animate tissue paper strips
+      if (!isBroken && potGroup) {
+        potGroup.children.forEach((child, i) => {
+          if (child.geometry.type === 'PlaneGeometry' && child.material.transparent) {
+            child.rotation.x = 0.15 + Math.sin(elapsed * 2 + i) * 0.1;
+          }
+        });
+      }
+
+      // Physics for fragments
+      fragments.forEach(f => {
+        f.userData.vel.y += GRAVITY * dt;
+        f.position.addScaledVector(f.userData.vel, dt);
+        f.rotation.x += f.userData.rotVel.x * dt;
+        f.rotation.y += f.userData.rotVel.y * dt;
+        f.rotation.z += f.userData.rotVel.z * dt;
+        if (f.position.y < GROUND_Y) {
+          f.position.y = GROUND_Y;
+          f.userData.vel.y *= -0.2;
+          f.userData.vel.x *= 0.7;
+          f.userData.vel.z *= 0.7;
+          f.userData.rotVel.multiplyScalar(0.8);
+        }
+      });
+
+      // Physics for candies (with bounce)
+      candies.forEach(c => {
+        c.userData.vel.y += GRAVITY * dt;
+        c.position.addScaledVector(c.userData.vel, dt);
+        c.rotation.x += c.userData.rotVel.x * dt;
+        c.rotation.y += c.userData.rotVel.y * dt;
+        if (c.position.y < GROUND_Y + 0.1) {
+          c.position.y = GROUND_Y + 0.1;
+          c.userData.vel.y *= -c.userData.bounce;
+          c.userData.bounce *= 0.7;
+          c.userData.vel.x *= 0.85;
+          c.userData.vel.z *= 0.85;
+          c.userData.rotVel.multiplyScalar(0.85);
+        }
+      });
+
+      // Physics for confetti (floaty)
+      confettiList.forEach(p => {
+        p.userData.vel.y += GRAVITY * 0.35 * dt;
+        p.userData.vel.x += Math.sin(elapsed * 3 + p.id) * 0.3 * dt;
+        p.position.addScaledVector(p.userData.vel, dt);
+        p.rotation.x += p.userData.rotVel.x * dt;
+        p.rotation.y += p.userData.rotVel.y * dt;
+        p.rotation.z += p.userData.rotVel.z * dt;
+        if (p.position.y < GROUND_Y) {
+          p.position.y = GROUND_Y;
+          p.userData.vel.set(0, 0, 0);
+          p.userData.rotVel.multiplyScalar(0.5);
+        }
+      });
+
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
